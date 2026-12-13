@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>電網調度遊戲｜簡化模型</title>
+<style>
+:root{--bg:#141021;--card:#1f1833;--card2:#2a2145;--ink:#f0eafc;--mut:#b3a6d4;--acc:#ffd166;--bad:#ff6b5e;--ok:#57d9a3;--line:#3d3160}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;background:var(--bg);color:var(--ink);line-height:1.55}
+header{padding:18px 16px 6px;max-width:1080px;margin:auto}
+h1{margin:0;font-size:1.55rem}
+.sub{color:var(--mut);margin:4px 0 0;font-size:.92rem}
+main{max-width:1080px;margin:auto;padding:12px 16px 24px;display:grid;gap:14px}
+@media(min-width:900px){main{grid-template-columns:1.45fr 1fr}.wide{grid-column:1/-1}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px}
+.card h2{margin:0 0 8px;font-size:1.05rem}
+canvas{display:block;width:100%;height:auto;background:#120d20;border:1px solid var(--line);border-radius:10px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0 0}
+button{background:var(--card2);color:var(--ink);border:1px solid var(--line);border-radius:999px;padding:8px 16px;font-size:.94rem;cursor:pointer}
+button:hover{border-color:var(--acc)}
+button.primary{background:var(--acc);color:#2b1d02;border-color:var(--acc);font-weight:700}
+button:disabled{opacity:.45;cursor:not-allowed}
+input[type=number]{background:var(--card2);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:7px 10px;font-size:.94rem}
+label{font-size:.9rem;color:var(--mut)}
+.unit{display:grid;grid-template-columns:118px 1fr 118px;gap:8px;align-items:center;margin:9px 0}
+.unit .nm{font-size:.94rem}
+.unit .nm small{display:block;color:var(--mut);font-size:.74rem}
+.unit input[type=range]{width:100%;accent-color:var(--acc)}
+.val{font-variant-numeric:tabular-nums;color:var(--acc);font-weight:700;text-align:right;font-size:.9rem}
+.tag{display:inline-block;background:#3a2d10;color:var(--acc);border:1px solid #6b551c;border-radius:6px;padding:0 7px;font-size:.78rem;margin-left:6px;vertical-align:middle}
+.kpi{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+@media(min-width:560px){.kpi{grid-template-columns:repeat(4,1fr)}}
+.kpi div{background:var(--card2);border-radius:10px;padding:9px;text-align:center}
+.kpi b{display:block;font-size:1.15rem;color:var(--acc);font-variant-numeric:tabular-nums}
+.kpi span{font-size:.76rem;color:var(--mut)}
+.kpi b.bad{color:var(--bad)} .kpi b.ok{color:var(--ok)}
+table{width:100%;border-collapse:collapse;font-size:.86rem;font-variant-numeric:tabular-nums}
+td,th{padding:5px 6px;border-bottom:1px solid var(--line);text-align:right}
+td:first-child,th:first-child{text-align:left}
+th{color:var(--mut);font-weight:600}
+.small{font-size:.85rem;color:var(--mut)}
+.event{border:1px solid var(--acc);background:#2b2110;border-radius:10px;padding:10px 12px;margin-top:10px}
+.event.bad{border-color:var(--bad);background:#2c1512}
+.event.good{border-color:var(--ok);background:#10261c}
+footer{max-width:1080px;margin:auto;padding:0 16px 28px;color:var(--mut);font-size:.84rem}
+.balance{font-size:1.02rem;font-weight:700;margin-top:10px}
+</style>
+</head>
+<body>
+<header>
+  <h1>⚡ 電網調度遊戲<span class="tag">簡化模型</span></h1>
+  <p class="sub">你是電力調度員：逐小時調度核能、燃煤、燃氣、水力、太陽能、風力與儲能，追上 24 小時負載曲線。供需不平衡會讓頻率偏離 60 Hz，嚴重短缺將造成停電！</p>
+</header>
+<main>
+  <section class="card">
+    <h2 id="hourTitle">00:00 調度</h2>
+    <div class="kpi">
+      <div><b id="kLoad">–</b><span>本小時負載（MW）</span></div>
+      <div><b id="kSupply">–</b><span>預計供給（MW）</span></div>
+      <div><b id="kFreq">60.00</b><span>預估頻率（Hz）</span></div>
+      <div><b id="kReserve">–</b><span>備轉容量率</span></div>
+    </div>
+    <p class="balance" id="balanceText"></p>
+    <p class="small" id="weatherText"></p>
+    <div id="units"></div>
+    <div class="row">
+      <button id="btnAuto1" type="button">🤖 自動調度本小時</button>
+      <button id="btnStep" class="primary" type="button">送電，進入下一小時 →</button>
+      <button id="btnAutoAll" type="button">自動調度全天</button>
+    </div>
+    <div id="eventBox"></div>
+    <p class="small">規則（簡化模型）：核能／燃煤有最低出力與升降載速率（ramp）限制；太陽能／風力出力上限隨天氣變動、可棄電；水力有全日可用電量上限；儲能可充電（負值）或放電，充放電各有 95% 效率。供給不足 &gt; 負載 8% 判定停電事件並重罰。</p>
+  </section>
+
+  <section class="card">
+    <h2>新的一天</h2>
+    <div class="row">
+      <label for="seed">天氣種子</label>
+      <input id="seed" type="number" value="2026" style="width:110px">
+      <button id="btnNew" type="button">重新開始</button>
+    </div>
+    <p class="small">相同種子產生相同雲量與風況（種子隨機）。規模為簡化縮小（尖峰負載約 23.8 GW），非台灣電網真實數據。</p>
+    <h2 style="margin-top:14px">即時結算</h2>
+    <div id="summary"><p class="small">尚無結算。成本以燃料成本估算（元/kWh，模擬），CO₂ 以運轉排放係數估算（kg/kWh，模擬）。</p></div>
+  </section>
+
+  <section class="card wide">
+    <h2>24 小時負載與供給（模擬資料）</h2>
+    <canvas id="cv" width="960" height="330" aria-label="負載與供給曲線圖"></canvas>
+    <div style="overflow-x:auto;margin-top:10px">
+    <table>
+      <thead><tr><th>時刻</th><th>負載</th><th>供給</th><th>頻率 Hz</th><th>成本 萬元</th><th>CO₂ 噸</th><th>狀態</th></tr></thead>
+      <tbody id="historyRows"><tr><td colspan="7" style="text-align:left">尚無紀錄</td></tr></tbody>
+    </table>
+    </div>
+  </section>
+</main>
+<footer>
+  <p>免責聲明：本頁為簡化模型遊戲，非真實電網數據。機組容量、負載曲線、成本、排放係數與頻率模型皆為教學簡化設定，不得用於真實電力調度或能源政策決策。真實電力資訊請查台灣電力公司公布資料。</p>
+</footer>
+
+<script>
+(function(){
+'use strict';
+/* ---------- 簡化模型參數 ---------- */
+var UNITS=[
+ { id:'nuclear', name:'☢️ 核能', cap:3000, min:2400, ramp:150,  cost:1.0, co2:0 },
+ { id:'coal',    name:'🏭 燃煤', cap:8500, min:2500, ramp:1000, cost:2.0, co2:0.95 },
+ { id:'gas',     name:'🔥 燃氣', cap:9000, min:0,    ramp:3000, cost:3.6, co2:0.45 },
+ { id:'hydro',   name:'💧 水力', cap:2000, min:0,    ramp:2000, cost:1.5, co2:0 },
+ { id:'solar',   name:'☀️ 太陽能', cap:6000, min:0,  ramp:6000, cost:0,   co2:0 },
+ { id:'wind',    name:'🌬️ 風力', cap:4000, min:0,    ramp:4000, cost:0,   co2:0 },
+ { id:'storage', name:'🔋 儲能', cap:1500, min:-1500, ramp:3000, cost:0, co2:0 }
+];
+var LOAD=[15500,14800,14200,14000,14200,15000,16500,18000,19500,20800,21800,22500,
+          22800,23000,22800,22200,21500,22000,23200,23800,23500,22500,20500,17800]; // MW（模擬）
+var HYDRO_ENERGY=14000;      // MWh/日（簡化）
+var STORAGE_ENERGY=6000, STORAGE_POWER=1500, SOC_INIT=3000;
+var EFF_CHARGE=0.95, EFF_DISCHARGE=0.95;
+var FREQ_NOMINAL=60, BLACKOUT_SHORTAGE_RATIO=0.08;
+function unitById(id){ for(var i=0;i<UNITS.length;i++) if(UNITS[i].id===id) return UNITS[i]; return null; }
+
+/* ---------- 種子隨機 / 天氣 ---------- */
+function mulberry32(seed){
+  var a=seed>>>0;
+  return function(){
+    a|=0; a=(a+0x6D2B79F5)|0;
+    var t=Math.imul(a^(a>>>15),1|a);
+    t=(t+Math.imul(t^(t>>>7),61|t))^t;
+    return ((t^(t>>>14))>>>0)/4294967296;
+  };
+}
+function generateWeather(seed){
+  var rng=mulberry32(seed), solar=[], wind=[], wf=0.30+rng()*0.2;
+  for (var h=0;h<24;h++){
+    solar.push(0.55+0.45*rng());                       // 雲量因子
+    wf=Math.max(0.12,Math.min(0.65,wf+(rng()-0.5)*0.16)); // 風況隨機漫步
+    wind.push(wf);
+  }
+  return { solarFactor:solar, windFactor:wind };
+}
+function solarAvailAt(hour, factor){
+  if (hour<=6||hour>=18) return 0;
+  var bell=Math.pow(Math.sin(Math.PI*(hour-6)/12),1.3);
+  return unitById('solar').cap*bell*(factor==null?1:factor);
+}
+function windAvailAt(hour, factor){
+  return unitById('wind').cap*(factor==null?0.35:factor);
+}
+
+/* ---------- 核心物理 / 經濟 ---------- */
+function frequency(imbalanceMW, loadMW){
+  return FREQ_NOMINAL + (imbalanceMW/loadMW)*6; // 簡化：不平衡 1% ≈ 0.06 Hz
+}
+function costWan(outputs){ // 萬元/小時：MWh × 元/kWh ÷ 10
+  var s=0;
+  UNITS.forEach(function(u){ if(u.id!=='storage') s+=Math.max(0,outputs[u.id]||0)*u.cost/10; });
+  return s;
+}
+function co2Tonnes(outputs){ // 噸/小時：MWh × kg/kWh
+  var s=0;
+  UNITS.forEach(function(u){ s+=Math.max(0,outputs[u.id]||0)*u.co2; });
+  return s;
+}
+function clampNum(v,lo,hi){ v=+v; if(!isFinite(v))v=0; return Math.max(lo,Math.min(hi,v)); }
+/* 將玩家設定值夾到可行範圍：容量、最低出力、ramp、再生能源可用量、水力電量、儲能 SOC */
+function clampDispatch(setpoints, hour, ctx){
+  setpoints=setpoints||{};
+  var out={};
+  UNITS.forEach(function(u){
+    var v=setpoints[u.id]==null?0:setpoints[u.id];
+    if (u.id==='solar') v=clampNum(v,0,ctx.solarAvail);
+    else if (u.id==='wind') v=clampNum(v,0,ctx.windAvail);
+    else if (u.id==='storage'){
+      v=clampNum(v,-STORAGE_POWER,STORAGE_POWER);
+      if (v>0) v=Math.min(v, ctx.soc*EFF_DISCHARGE);
+      else v=-Math.min(-v,(STORAGE_ENERGY-ctx.soc)/EFF_CHARGE);
+    } else {
+      var cap=u.cap;
+      if (u.id==='hydro') cap=Math.min(cap,ctx.hydroLeft);
+      v=clampNum(v,u.min,cap);
+      var prev=ctx.prev[u.id]||0;
+      v=clampNum(v,prev-u.ramp,prev+u.ramp);
+      v=clampNum(v,Math.min(u.min,cap),cap);
+    }
+    out[u.id]=v;
+  });
+  return out;
+}
+function supplyOf(outputs){
+  return UNITS.reduce(function(s,u){return s+(outputs[u.id]||0);},0);
+}
+/* 備轉容量率 =（最大可供給 − 負載）/ 負載 */
+function reserveMargin(hour, ctx){
+  var maxSupply=0;
+  UNITS.forEach(function(u){
+    if (u.id==='solar') maxSupply+=ctx.solarAvail;
+    else if (u.id==='wind') maxSupply+=ctx.windAvail;
+    else if (u.id==='storage') maxSupply+=Math.min(STORAGE_POWER,ctx.soc*EFF_DISCHARGE);
+    else {
+      var cap=u.id==='hydro'?Math.min(u.cap,ctx.hydroLeft):u.cap;
+      maxSupply+=Math.min(cap,(ctx.prev[u.id]||0)+u.ramp);
+    }
+  });
+  return { maxSupply:maxSupply, margin:(maxSupply-LOAD[hour])/LOAD[hour] };
+}
+
+/* ---------- 遊戲狀態 ---------- */
+var S=null;
+function ctxOf(hour){
+  return { solarAvail:solarAvailAt(hour,S.weather.solarFactor[hour]),
+           windAvail:windAvailAt(hour,S.weather.windFactor[hour]),
+           prev:S.prev, soc:S.soc, hydroLeft:S.hydroLeft };
+}
+function newDay(seed){
+  seed=(seed==null?2026:seed)|0;
+  var weather=generateWeather(seed);
+  S={ seed:seed, hour:0, weather:weather, soc:SOC_INIT, hydroLeft:HYDRO_ENERGY,
+      prev:{ nuclear:2800, coal:5200, gas:2600, hydro:500,
+             solar:solarAvailAt(0,weather.solarFactor[0]),
+             wind:windAvailAt(0,weather.windFactor[0]), storage:0 },
+      history:[], score:0, totalCost:0, totalCO2:0, totalUnserved:0,
+      blackouts:0, stableHours:0, finished:false, grade:null };
+  buildSliders(); render(); return state();
+}
+/* 自動調度（優先序 merit order）：再生能源全用 → 核能基載 → 水力/儲能削峰填谷 → 燃煤 → 燃氣平衡 */
+function autoDispatch(){
+  if (!S||S.finished) return null;
+  var h=S.hour, ctx=ctxOf(h), load=LOAD[h];
+  var out={ solar:ctx.solarAvail, wind:ctx.windAvail };
+  out.nuclear=clampNum(2900,Math.max(2400,ctx.prev.nuclear-150),Math.min(3000,ctx.prev.nuclear+150));
+  var hydroPlan=(h>=17&&h<=21)?1600:(h>=9&&h<=16)?600:(h===7||h===8||h===22)?400:200;
+  out.hydro=Math.min(hydroPlan,ctx.hydroLeft,2000);
+  var storagePlan=(h>=18&&h<=21)?1300:(h===17)?800:(h>=10&&h<=14)?-1200:0;
+  out.storage=storagePlan;
+  out=clampDispatch(Object.assign({},out,{coal:0,gas:0}),h,ctx); // 先夾水力/儲能可行值
+  var remaining=load-out.solar-out.wind-out.nuclear-out.hydro-out.storage;
+  var coal=clampNum(remaining*0.72,2500,8500);
+  coal=clampNum(coal,ctx.prev.coal-1000,ctx.prev.coal+1000);
+  coal=clampNum(coal,2500,8500);
+  var gas=remaining-coal;
+  if (gas>9000){ coal=Math.min(8500,ctx.prev.coal+1000,coal+(gas-9000)); gas=remaining-coal; }
+  if (gas<0){ coal=Math.max(2500,ctx.prev.coal-1000,coal+gas); gas=remaining-coal; }
+  gas=clampNum(gas,Math.max(0,ctx.prev.gas-3000),Math.min(9000,ctx.prev.gas+3000));
+  out.coal=coal; out.gas=gas;
+  var imbalance=supplyOf(out)-load;
+  if (imbalance<-1){ // 仍短缺：加水力、儲能放電
+    var addH=Math.min(-imbalance,Math.min(2000,ctx.hydroLeft)-out.hydro);
+    if (addH>0){ out.hydro+=addH; imbalance+=addH; }
+    var addS=Math.min(-imbalance,Math.min(STORAGE_POWER,ctx.soc*EFF_DISCHARGE)-out.storage);
+    if (addS>0){ out.storage+=addS; imbalance+=addS; }
+  } else if (imbalance>1){ // 過剩：先充電，再棄再生能源
+    var chg=Math.min(imbalance,out.storage+(STORAGE_ENERGY-ctx.soc)/EFF_CHARGE);
+    if (chg>0){ out.storage-=chg; imbalance-=chg; }
+    if (imbalance>1){ var cur=Math.min(imbalance,out.solar); out.solar-=cur; imbalance-=cur; }
+    if (imbalance>1){ var cur2=Math.min(imbalance,out.wind); out.wind-=cur2; imbalance-=cur2; }
+  }
+  return clampDispatch(out,h,ctx);
+}
+function stepHour(setpoints){
+  if (!S) newDay(2026);
+  if (S.finished) return null;
+  var h=S.hour, ctx=ctxOf(h), load=LOAD[h];
+  var outputs=clampDispatch(setpoints,h,ctx);
+  var supply=supplyOf(outputs), imbalance=supply-load;
+  var freq=frequency(imbalance,load);
+  var unserved=Math.max(0,-imbalance), excess=Math.max(0,imbalance);
+  var blackout=unserved>load*BLACKOUT_SHORTAGE_RATIO;
+  var stable=Math.abs(imbalance)<=load*0.01;
+  var cost=costWan(outputs), co2=co2Tonnes(outputs);
+  var reserve=reserveMargin(h,ctx);
+  var hourScore=Math.round(300
+    - Math.min(300,Math.abs(imbalance)*0.15)
+    - cost*0.02 - co2*0.01
+    - unserved*0.5 - (blackout?1500:0));
+  // 更新儲能 SOC 與水力電量
+  if (outputs.storage>0) S.soc-=outputs.storage/EFF_DISCHARGE;
+  else S.soc+=(-outputs.storage)*EFF_CHARGE;
+  S.soc=clampNum(S.soc,0,STORAGE_ENERGY);
+  S.hydroLeft=Math.max(0,S.hydroLeft-outputs.hydro);
+  var report={ hour:h, load:load, outputs:outputs, supply:supply, imbalance:imbalance,
+    freq:freq, unserved:unserved, excess:excess, blackout:blackout, stable:stable,
+    costWan:cost, co2Tonnes:co2, reserveMargin:reserve.margin,
+    socAfter:S.soc, hydroLeftAfter:S.hydroLeft, hourScore:hourScore,
+    solarAvail:ctx.solarAvail, windAvail:ctx.windAvail };
+  S.history.push(report); S.prev=Object.assign({},outputs);
+  S.score+=hourScore; S.totalCost+=cost; S.totalCO2+=co2; S.totalUnserved+=unserved;
+  if (blackout) S.blackouts++;
+  if (stable) S.stableHours++;
+  S.hour++;
+  if (S.hour>=24){ S.finished=true; S.grade=gradeFor(S); }
+  render(report);
+  return report;
+}
+function gradeFor(s){
+  s=s||S;
+  var g=s.blackouts>0&&s.score<1800?'D':s.score>=2950?'S':s.score>=2500?'A':s.score>=1800?'B':s.score>=900?'C':'D';
+  return { grade:g, score:s.score, blackouts:s.blackouts, stableHours:s.stableHours,
+           totalCost:s.totalCost, totalCO2:s.totalCO2, totalUnserved:s.totalUnserved };
+}
+function autoPlay(){
+  var reports=[];
+  while (S&&!S.finished) reports.push(stepHour(autoDispatch()));
+  return reports;
+}
+function state(){
+  if(!S) return null;
+  var h=Math.min(S.hour,23);
+  return { seed:S.seed, hour:S.hour, soc:S.soc, hydroLeft:S.hydroLeft,
+    load:S.finished?null:LOAD[h], score:S.score, totalCost:S.totalCost,
+    totalCO2:S.totalCO2, totalUnserved:S.totalUnserved, blackouts:S.blackouts,
+    stableHours:S.stableHours, finished:S.finished, grade:S.grade,
+    prev:Object.assign({},S.prev), history:S.history.slice(),
+    reserve:S.finished?null:reserveMargin(h,ctxOf(h)) };
+}
+
+/* ---------- 繪圖（canvas null-guarded） ---------- */
+var cv=document.getElementById('cv'), ctx2=null;
+try{ ctx2=cv.getContext('2d'); }catch(e){ ctx2=null; }
+function draw(){
+  if(!ctx2||!S) return;
+  var W=cv.width,H=cv.height,padL=58,padR=16,padT=22,padB=34;
+  var iw=W-padL-padR, ih=H-padT-padB, yMax=27000;
+  var X=function(h){return padL+h/23*iw;};
+  var Y=function(v){return padT+ih-(v/yMax)*ih;};
+  ctx2.clearRect(0,0,W,H); ctx2.font='12px system-ui';
+  [0,10000,20000].forEach(function(v){
+    ctx2.strokeStyle='rgba(179,166,212,.2)';
+    ctx2.beginPath(); ctx2.moveTo(padL,Y(v)); ctx2.lineTo(W-padR,Y(v)); ctx2.stroke();
+    ctx2.fillStyle='rgba(179,166,212,.9)'; ctx2.fillText((v/1000)+' GW',padL-46,Y(v)+4);
+  });
+  // 太陽能+風力可用量（面積）
+  ctx2.beginPath();
+  for (var h=0;h<24;h++){
+    var av=solarAvailAt(h,S.weather.solarFactor[h])+windAvailAt(h,S.weather.windFactor[h]);
+    h?ctx2.lineTo(X(h),Y(av)):ctx2.moveTo(X(h),Y(av));
+  }
+  ctx2.lineTo(X(23),Y(0)); ctx2.lineTo(X(0),Y(0)); ctx2.closePath();
+  ctx2.fillStyle='rgba(255,209,102,.22)'; ctx2.fill();
+  // 負載曲線
+  ctx2.strokeStyle='#ff6b5e'; ctx2.lineWidth=2.5; ctx2.beginPath();
+  LOAD.forEach(function(v,h){ h?ctx2.lineTo(X(h),Y(v)):ctx2.moveTo(X(h),Y(v)); });
+  ctx2.stroke(); ctx2.lineWidth=1;
+  // 已供給點
+  S.history.forEach(function(r){
+    ctx2.fillStyle=r.blackout?'#ff6b5e':(r.stable?'#57d9a3':'#ffd166');
+    ctx2.beginPath(); ctx2.arc(X(r.hour),Y(r.supply),4.5,0,Math.PI*2); ctx2.fill();
+  });
+  if (!S.finished){
+    ctx2.strokeStyle='rgba(255,255,255,.45)'; ctx2.setLineDash([4,4]);
+    ctx2.beginPath(); ctx2.moveTo(X(S.hour),padT); ctx2.lineTo(X(S.hour),padT+ih); ctx2.stroke();
+    ctx2.setLineDash([]);
+  }
+  ctx2.fillStyle='rgba(179,166,212,.95)';
+  [0,6,12,18,23].forEach(function(h){ ctx2.fillText(h+':00',X(h)-14,H-12); });
+  ctx2.fillText('紅線＝負載　黃色面積＝太陽能＋風力可用量　圓點＝實際供給（模擬）',padL,15);
+}
+
+/* ---------- UI ---------- */
+function $(id){return document.getElementById(id);}
+function fmt(v,d){return (+v).toFixed(d==null?0:d);}
+var sliderEls={};
+function buildSliders(){
+  var box=$('units'); box.innerHTML=''; sliderEls={};
+  UNITS.forEach(function(u){
+    var div=document.createElement('div'); div.className='unit';
+    div.innerHTML='<span class="nm">'+u.name+'<small id="cap-'+u.id+'"></small></span>'+
+      '<input type="range" id="sl-'+u.id+'" min="'+u.min+'" max="'+u.cap+'" step="50" value="0" aria-label="'+u.name+'出力">'+
+      '<span class="val" id="val-'+u.id+'"></span>';
+    box.appendChild(div);
+    sliderEls[u.id]=div.querySelector('input');
+    sliderEls[u.id].addEventListener('input',preview);
+  });
+}
+function sliderSetpoints(){
+  var o={}; UNITS.forEach(function(u){ o[u.id]=+sliderEls[u.id].value; }); return o;
+}
+function setSliders(outputs){
+  UNITS.forEach(function(u){ sliderEls[u.id].value=Math.round(outputs[u.id]||0); });
+  preview();
+}
+function preview(){
+  if(!S) return;
+  var h=Math.min(S.hour,23), ctx=ctxOf(h);
+  var outputs=clampDispatch(sliderSetpoints(),h,ctx);
+  UNITS.forEach(function(u){
+    var capText='上限 '+fmt(u.cap)+' MW';
+    if (u.id==='solar') capText='可用 '+fmt(ctx.solarAvail)+' MW';
+    if (u.id==='wind') capText='可用 '+fmt(ctx.windAvail)+' MW';
+    if (u.id==='hydro') capText='剩餘電量 '+fmt(S.hydroLeft)+' MWh';
+    if (u.id==='storage') capText='SOC '+fmt(S.soc)+' / '+STORAGE_ENERGY+' MWh';
+    if (u.min>0) capText+='・最低 '+fmt(u.min);
+    $('cap-'+u.id).textContent=capText;
+    $('val-'+u.id).textContent=fmt(outputs[u.id])+' MW'+
+      (Math.abs(outputs[u.id]-(+sliderEls[u.id].value))>1?'（受限）':'');
+  });
+  var supply=supplyOf(outputs), load=LOAD[h], imb=supply-load;
+  $('kLoad').textContent=fmt(load);
+  $('kSupply').textContent=fmt(supply);
+  var freq=frequency(imb,load);
+  $('kFreq').textContent=fmt(freq,2);
+  $('kFreq').className=Math.abs(freq-60)<=0.06?'ok':(Math.abs(freq-60)>0.3?'bad':'');
+  var rm=reserveMargin(h,ctx);
+  $('kReserve').textContent=fmt(rm.margin*100,1)+'%';
+  $('kReserve').className=rm.margin<0?'bad':(rm.margin<0.06?'':'ok');
+  $('balanceText').textContent=S.finished?'🏁 全天調度完成':
+    (Math.abs(imb)<=load*0.01?'✅ 供需平衡（誤差 '+fmt(imb)+' MW）':
+     imb<0?'⚠️ 供給不足 '+fmt(-imb)+' MW'+(-imb>load*BLACKOUT_SHORTAGE_RATIO?'，將造成停電！':'，頻率下降') :
+           '⚠️ 供給過剩 '+fmt(imb)+' MW，頻率上升');
+  $('balanceText').style.color=Math.abs(imb)<=load*0.01?'var(--ok)':'var(--bad)';
+  $('weatherText').textContent='本小時天氣（模擬）：太陽能可用 '+fmt(ctx.solarAvail)+
+    ' MW（雲量因子 '+fmt(S.weather.solarFactor[h],2)+'）、風力可用 '+fmt(ctx.windAvail)+
+    ' MW；儲能 SOC '+fmt(S.soc)+' MWh、水力剩餘 '+fmt(S.hydroLeft)+' MWh。';
+}
+function render(lastReport){
+  if(!S) return;
+  $('hourTitle').textContent=S.finished?'🏁 24 小時調度完成':
+    (String(S.hour).padStart(2,'0')+':00 調度（第 '+(S.hour+1)+' / 24 小時）');
+  if (lastReport){
+    var cls=lastReport.blackout?'bad':(lastReport.stable?'good':'');
+    var msg=String(lastReport.hour).padStart(2,'0')+':00 結算：供給 '+fmt(lastReport.supply)+
+      ' / 負載 '+fmt(lastReport.load)+' MW，頻率 '+fmt(lastReport.freq,2)+' Hz，成本 '+
+      fmt(lastReport.costWan)+' 萬元，CO₂ '+fmt(lastReport.co2Tonnes)+' 噸，得分 '+lastReport.hourScore+'。';
+    if (lastReport.blackout) msg+=' 🔌 停電事件！未供電量 '+fmt(lastReport.unserved)+' MWh。';
+    else if (lastReport.unserved>load1pct(lastReport)) msg+=' 供給不足，頻率偏低。';
+    else if (lastReport.excess>load1pct(lastReport)) msg+=' 供給過剩，頻率偏高。';
+    $('eventBox').innerHTML='<div class="event '+cls+'">'+msg+'</div>';
+  }
+  $('historyRows').innerHTML=S.history.length?S.history.map(function(r){
+    return '<tr><td>'+String(r.hour).padStart(2,'0')+':00</td><td>'+fmt(r.load)+'</td><td>'+fmt(r.supply)+
+      '</td><td>'+fmt(r.freq,2)+'</td><td>'+fmt(r.costWan)+'</td><td>'+fmt(r.co2Tonnes)+'</td><td>'+
+      (r.blackout?'🔌 停電':r.stable?'✅ 穩定':'⚠️ 偏離')+'</td></tr>';
+  }).join(''):'<tr><td colspan="7" style="text-align:left">尚無紀錄</td></tr>';
+  var g=S.grade;
+  $('summary').innerHTML='<table>'+
+    (g?'<tr><th style="text-align:left">評等</th><td><b style="font-size:1.4rem;color:var(--acc)">'+g.grade+'</b>（'+g.score+' 分）</td></tr>':'')+
+    '<tr><th style="text-align:left">目前分數</th><td>'+S.score+'</td></tr>'+
+    '<tr><th style="text-align:left">累計成本（模擬）</th><td>'+fmt(S.totalCost)+' 萬元</td></tr>'+
+    '<tr><th style="text-align:left">累計 CO₂（模擬）</th><td>'+fmt(S.totalCO2)+' 噸</td></tr>'+
+    '<tr><th style="text-align:left">穩定小時（誤差≤1%）</th><td>'+S.stableHours+' / '+S.history.length+'</td></tr>'+
+    '<tr><th style="text-align:left">未供電量</th><td>'+fmt(S.totalUnserved)+' MWh</td></tr>'+
+    '<tr><th style="text-align:left">停電事件</th><td>'+S.blackouts+' 次</td></tr>'+
+    '<tr><th style="text-align:left">儲能 SOC</th><td>'+fmt(S.soc)+' / '+STORAGE_ENERGY+' MWh</td></tr></table>';
+  $('btnStep').disabled=S.finished;
+  $('btnAuto1').disabled=S.finished;
+  $('btnAutoAll').disabled=S.finished;
+  preview(); draw();
+}
+function load1pct(r){ return r.load*0.01; }
+$('btnAuto1').addEventListener('click',function(){ var a=autoDispatch(); if(a) setSliders(a); });
+$('btnStep').addEventListener('click',function(){
+  stepHour(sliderSetpoints());
+  if (!S.finished){ var a=autoDispatch(); if(a) setSliders(a); }
+});
+$('btnAutoAll').addEventListener('click',function(){ autoPlay(); });
+$('btnNew').addEventListener('click',function(){
+  $('eventBox').innerHTML='';
+  newDay(parseInt($('seed').value,10)||0);
+  var a=autoDispatch(); if(a) setSliders(a);
+});
+
+newDay(2026);
+(function(){ var a=autoDispatch(); if(a) setSliders(a); })();
+
+window.__app={
+  UNITS:UNITS, LOAD:LOAD, HYDRO_ENERGY:HYDRO_ENERGY,
+  STORAGE_ENERGY:STORAGE_ENERGY, STORAGE_POWER:STORAGE_POWER,
+  EFF_CHARGE:EFF_CHARGE, EFF_DISCHARGE:EFF_DISCHARGE,
+  mulberry32:mulberry32, generateWeather:generateWeather,
+  solarAvailAt:solarAvailAt, windAvailAt:windAvailAt,
+  frequency:frequency, costWan:costWan, co2Tonnes:co2Tonnes,
+  clampDispatch:clampDispatch, supplyOf:supplyOf, reserveMargin:reserveMargin,
+  newDay:newDay, autoDispatch:autoDispatch, stepHour:stepHour,
+  autoPlay:autoPlay, gradeFor:gradeFor, state:state
+};
+})();
+</script>
+</body>
+</html>
